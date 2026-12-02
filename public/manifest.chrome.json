@@ -12,13 +12,13 @@
     "128": "icons/icon-128.png"
   },
   "host_permissions": [
-    "https://world.openfoodfacts.net/*",
-    "http://127.0.0.1/*",
     "https://aletheia-server-1038641305939.europe-west9.run.app/*",
-    "http://35.180.111.230:8010/*",
     "https://www.intermarche.com/*",
     "https://www.carrefour.fr/"
   ],
+  "content_security_policy": {
+    "extension_pages": "script-src 'self'; object-src 'self'"
+  },
   "background": {
     "service_worker": "background.js"
   },

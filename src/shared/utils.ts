@@ -2,6 +2,20 @@
  * Shared utility functions for the PanierClair extension
  */
 
+const BARCODE_PATTERN = /^\d{8,14}$/;
+const SCORE_PATTERN = /^(?:[a-e]|a\+|[1-4]|unknown|na|not-applicable)$/i;
+
+/** Retail barcodes used by the supported stores are 8 to 14 digits. */
+export function isValidBarcode(barcode: string): boolean {
+  return typeof barcode === 'string' && BARCODE_PATTERN.test(barcode);
+}
+
+/** Keep only score tokens that the extension knows how to render. */
+export function sanitizeScore(score: string): string {
+  const value = (score ?? '').trim().toLowerCase();
+  return SCORE_PATTERN.test(value) ? value : 'unknown';
+}
+
 /**
  * Function to extract the barcode from the URL (for simple cases)
  */
@@ -100,26 +114,30 @@ export function getNovaGroupImagePath(score: string, variant: Variant = 'full'):
  * Accepts optional variant to request icon-sized assets and adjusts height accordingly.
  */
 export function getScoreDisplay(score: string, scoreType: 'nutri' | 'eco' | 'nova', variant: Variant = 'full'): string {
+  const safeScore = sanitizeScore(score);
   let imagePath: string;
   switch (scoreType) {
     case 'eco':
-      imagePath = getEcoScoreImagePath(score, variant);
+      imagePath = getEcoScoreImagePath(safeScore, variant);
       break;
     case 'nova':
-      imagePath = getNovaGroupImagePath(score, variant);
+      imagePath = getNovaGroupImagePath(safeScore, variant);
       break;
     case 'nutri':
     default:
-      imagePath = getNutriScoreImagePath(score, variant);
+      imagePath = getNutriScoreImagePath(safeScore, variant);
   }
 
   const height = variant === 'icon' ? 24 : 50; // icon smaller by default
-  return `<img src="${imagePath}" alt="${score.toUpperCase()} Score" style="height: ${height}px; vertical-align: middle;" />`;
+  return `<img src="${imagePath}" alt="${safeScore.toUpperCase()} Score" style="height: ${height}px; vertical-align: middle;" />`;
 }
 
 /**
  * Create OpenFoodFacts URL for a given barcode
  */
 export function createOpenFoodFactsURL(barcode: string): string {
+  if (!isValidBarcode(barcode)) {
+    return 'https://fr.openfoodfacts.org/';
+  }
   return `https://fr.openfoodfacts.org/produit/${barcode}`;
 }

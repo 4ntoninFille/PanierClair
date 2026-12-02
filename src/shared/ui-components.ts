@@ -194,7 +194,6 @@ export function processProductElement(
 ): void {
   if (productElement.dataset.processed) return;
 
-  console.log('Product Info:', productInfo);
   const infoElement = createProductInfo(
     productInfo.barcode,
     productInfo.name,

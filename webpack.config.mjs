@@ -8,10 +8,11 @@ const __dirname = path.dirname(__filename);
 export default env => {
   const browser = env.browser || 'chrome'; // Default to 'chrome'
   const manifestFile = `manifest.${browser}.json`;
+  const isDev = env.mode === 'development';
 
   return {
-    mode: 'development',
-    devtool: 'cheap-module-source-map',
+    mode: isDev ? 'development' : 'production',
+    devtool: isDev ? 'cheap-module-source-map' : false,
     entry: {
       background: './src/background.ts',
       content: './src/content.ts',
