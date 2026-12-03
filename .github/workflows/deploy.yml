@@ -65,19 +65,15 @@ jobs:
       - name: Package artifacts
         run: |
           VERSION="${{ steps.version.outputs.version }}"
-          mkdir -p dist
-          (cd dist/chrome && zip -qr "../../chrome-extension-v${VERSION}.zip" .)
-          (cd dist/firefox && zip -qr "../../firefox-extension-v${VERSION}.xpi" .)
-          zip -qr "firefox-sources-v${VERSION}.zip" \
+          (cd dist/chrome && zip -qr "../../chrome-extension.zip" .)
+          (cd dist/firefox && zip -qr "../../firefox-extension.xpi" .)
+          zip -qr firefox-sources.zip \
             src public scripts package.json package-lock.json \
             tsconfig.json webpack.config.mjs README.md LICENSE \
             -x '*.DS_Store'
-          cp "chrome-extension-v${VERSION}.zip" dist/chrome-extension.zip
-          cp "firefox-extension-v${VERSION}.xpi" dist/firefox-extension.xpi
-          cp "firefox-sources-v${VERSION}.zip" dist/firefox-sources.zip
-          mv "chrome-extension-v${VERSION}.zip" dist/
-          mv "firefox-extension-v${VERSION}.xpi" dist/
-          mv "firefox-sources-v${VERSION}.zip" dist/
+          cp chrome-extension.zip "chrome-extension-v${VERSION}.zip"
+          cp firefox-extension.xpi "firefox-extension-v${VERSION}.xpi"
+          cp firefox-sources.zip "firefox-sources-v${VERSION}.zip"
 
       - name: Generate changelog
         id: changelog
@@ -109,49 +105,14 @@ jobs:
         with:
           name: store-packages
           path: |
-            dist/chrome-extension.zip
-            dist/firefox-extension.xpi
-            dist/firefox-sources.zip
-            dist/chrome-extension-v${{ steps.version.outputs.version }}.zip
-            dist/firefox-extension-v${{ steps.version.outputs.version }}.xpi
-            dist/firefox-sources-v${{ steps.version.outputs.version }}.zip
+            chrome-extension.zip
+            firefox-extension.xpi
+            firefox-sources.zip
+            chrome-extension-v${{ steps.version.outputs.version }}.zip
+            firefox-extension-v${{ steps.version.outputs.version }}.xpi
+            firefox-sources-v${{ steps.version.outputs.version }}.zip
             CHANGELOG.txt
           if-no-files-found: error
-
-  github-release:
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
-    needs: build
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - name: Download artifacts
-        uses: actions/download-artifact@v4
-        with:
-          name: store-packages
-
-      - name: Create GitHub Release
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: ${{ needs.build.outputs.tag }}
-          name: Release ${{ needs.build.outputs.version }}
-          body: |
-            ## Release ${{ needs.build.outputs.version }}
-
-            ### Downloads
-            - [Chrome Extension](https://github.com/${{ github.repository }}/releases/download/${{ needs.build.outputs.tag }}/chrome-extension-v${{ needs.build.outputs.version }}.zip)
-            - [Firefox Extension](https://github.com/${{ github.repository }}/releases/download/${{ needs.build.outputs.tag }}/firefox-extension-v${{ needs.build.outputs.version }}.xpi)
-            - [Firefox Sources](https://github.com/${{ github.repository }}/releases/download/${{ needs.build.outputs.tag }}/firefox-sources-v${{ needs.build.outputs.version }}.zip)
-
-            ### Changes
-            ${{ needs.build.outputs.changelog }}
-          files: |
-            chrome-extension-v${{ needs.build.outputs.version }}.zip
-            firefox-extension-v${{ needs.build.outputs.version }}.xpi
-            firefox-sources-v${{ needs.build.outputs.version }}.zip
-            CHANGELOG.txt
-          draft: false
-          prerelease: false
 
   chrome:
     needs: build
@@ -239,3 +200,38 @@ jobs:
             background.js, content.js and popup.js are minified by webpack.
             Readable sources are in src/. Public assets and manifests are in public/.
           dry-run: ${{ steps.flags.outputs.dry_run == 'true' }}
+
+  github-release:
+    needs: [build, chrome, firefox]
+    if: ${{ github.event.inputs.dry_run != 'true' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: store-packages
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ needs.build.outputs.tag }}
+          name: Release ${{ needs.build.outputs.version }}
+          body: |
+            ## Release ${{ needs.build.outputs.version }}
+
+            ### Downloads
+            - [Chrome Extension](https://github.com/${{ github.repository }}/releases/download/${{ needs.build.outputs.tag }}/chrome-extension-v${{ needs.build.outputs.version }}.zip)
+            - [Firefox Extension](https://github.com/${{ github.repository }}/releases/download/${{ needs.build.outputs.tag }}/firefox-extension-v${{ needs.build.outputs.version }}.xpi)
+            - [Firefox Sources](https://github.com/${{ github.repository }}/releases/download/${{ needs.build.outputs.tag }}/firefox-sources-v${{ needs.build.outputs.version }}.zip)
+
+            ### Changes
+            ${{ needs.build.outputs.changelog }}
+          files: |
+            chrome-extension-v${{ needs.build.outputs.version }}.zip
+            firefox-extension-v${{ needs.build.outputs.version }}.xpi
+            firefox-sources-v${{ needs.build.outputs.version }}.zip
+            CHANGELOG.txt
+          draft: false
+          prerelease: false
