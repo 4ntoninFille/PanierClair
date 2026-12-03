@@ -1,6 +1,6 @@
 {
   "name": "panierclair",
-  "version": "0.5.3",
+  "version": "0.5.4",
   "description": "This is a web extension made to reveal online food drive nutriscore and carbone impact.",
   "main": "index.js",
   "scripts": {

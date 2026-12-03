@@ -45,6 +45,28 @@ npm run watch:firefox
 ```
 for Firefox.
 
+## Publish to Chrome and Firefox
+
+Pushing a tag `v*` builds both extensions, creates a GitHub Release, then submits the packages to the Chrome Web Store and Firefox Add-ons.
+
+```shell
+git tag v0.5.4
+git push origin v0.5.4
+```
+
+You can also run **Publish Extensions** from the Actions tab. Tick **dry_run** to check credentials without uploading.
+
+Repository secrets already used by the workflow:
+
+- `CHROME_CLIENT_ID`, `CHROME_CLIENT_SECRET`, `CHROME_REFRESH_TOKEN`, `CHROME_EXTENSION_ID`
+- `FIREFOX_API_KEY`, `FIREFOX_API_SECRET`, `FIREFOX_EXTENSION_UUID`
+
+Add one more secret once:
+
+- `CHROME_PUBLISHER_ID` from [Chrome Web Store Developer Dashboard → Account](https://chrome.google.com/webstore/devconsole)
+
+Chrome Web Store API v1 shut down in October 2026, so this publisher ID is required for API v2.
+
 ## Loading PanierClair in Your Browser
 
 ### Chrome

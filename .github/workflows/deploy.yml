@@ -1,30 +1,49 @@
-name: Deploy Extensions on Tag
+name: Publish Extensions
 
 on:
   push:
     tags:
       - 'v*'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Check store credentials without uploading
+        required: false
+        type: boolean
+        default: false
+
+concurrency:
+  group: publish-extensions
+  cancel-in-progress: false
 
 jobs:
-  deploy:
+  build:
     runs-on: ubuntu-latest
     permissions:
-      contents: write
-
+      contents: read
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      tag: ${{ steps.version.outputs.tag }}
+      changelog: ${{ steps.changelog.outputs.changelog }}
     steps:
-      - name: Checkout code
+      - name: Checkout
         uses: actions/checkout@v4
         with:
-          fetch-depth: 0 # Fetch all history
-          token: ${{ secrets.GITHUB_TOKEN }}
+          fetch-depth: 0
 
-      - name: Get version from tag
+      - name: Resolve version
         id: version
         run: |
-          VERSION=${GITHUB_REF#refs/tags/v}
-          echo "version=$VERSION" >> $GITHUB_OUTPUT
-          echo "tag=${GITHUB_REF#refs/tags/}" >> $GITHUB_OUTPUT
-          echo "Deploying version: $VERSION"
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            VERSION="${GITHUB_REF#refs/tags/v}"
+            TAG="${GITHUB_REF#refs/tags/}"
+          else
+            VERSION="$(node -p "require('./package.json').version")"
+            TAG="v${VERSION}"
+          fi
+          echo "version=${VERSION}" >> "${GITHUB_OUTPUT}"
+          echo "tag=${TAG}" >> "${GITHUB_OUTPUT}"
+          echo "Publishing ${TAG}"
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -35,101 +54,188 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Update package.json version
+      - name: Sync version from tag
         run: |
-          npm version ${{ steps.version.outputs.version }} --no-git-tag-version --allow-same-version
+          npm version "${{ steps.version.outputs.version }}" --no-git-tag-version --allow-same-version
+          npm run sync-version
 
-      - name: Build extension
+      - name: Build extensions
         run: npm run build
 
-      - name: Commit version updates
-        run: |
-          git config --local user.email "action@github.com"
-          git config --local user.name "GitHub Action"
-          git add package.json public/manifest.chrome.json public/manifest.firefox.json
-          git diff --staged --quiet || git commit -m "chore: update version to ${{ steps.version.outputs.version }}"
-          git push origin HEAD:${{ github.event.repository.default_branch }}
-
-      - name: Create versioned archives
+      - name: Package artifacts
         run: |
           VERSION="${{ steps.version.outputs.version }}"
-
-          cd dist
-
-          if [ -d "chrome" ]; then
-            (cd chrome && zip -r ../chrome-extension.zip .)
-            cp chrome-extension.zip chrome-extension-v$VERSION.zip
-          else
-            echo "Warning: no Chrome artifact found in dist"
-          fi
-
-          if [ -d "firefox" ]; then
-            (cd firefox && zip -r ../firefox-extension.xpi .)
-            cp firefox-extension.xpi firefox-extension-v$VERSION.xpi
-          else
-            echo "Warning: no Firefox artifact found in dist"
-          fi
-
-          cd ..
+          mkdir -p dist
+          (cd dist/chrome && zip -qr "../../chrome-extension-v${VERSION}.zip" .)
+          (cd dist/firefox && zip -qr "../../firefox-extension-v${VERSION}.xpi" .)
+          zip -qr "firefox-sources-v${VERSION}.zip" \
+            src public scripts package.json package-lock.json \
+            tsconfig.json webpack.config.mjs README.md LICENSE \
+            -x '*.DS_Store'
+          cp "chrome-extension-v${VERSION}.zip" dist/chrome-extension.zip
+          cp "firefox-extension-v${VERSION}.xpi" dist/firefox-extension.xpi
+          cp "firefox-sources-v${VERSION}.zip" dist/firefox-sources.zip
+          mv "chrome-extension-v${VERSION}.zip" dist/
+          mv "firefox-extension-v${VERSION}.xpi" dist/
+          mv "firefox-sources-v${VERSION}.zip" dist/
 
       - name: Generate changelog
         id: changelog
         run: |
-          PREVIOUS_TAG=$(git tag --sort=-creatordate | grep -A1 ${{ steps.version.outputs.tag }} | tail -1)
-
-          if [ -z "$PREVIOUS_TAG" ] || [ "$PREVIOUS_TAG" = "${{ steps.version.outputs.tag }}" ]; then
-            COMMITS=$(git log --pretty=format:"- %s (%h)" --no-merges)
+          TAG="${{ steps.version.outputs.tag }}"
+          PREVIOUS_TAG="$(git tag --sort=-creatordate | grep -v "^${TAG}$" | head -1 || true)"
+          if [ -z "${PREVIOUS_TAG}" ]; then
+            COMMITS="$(git log --pretty=format:'- %s (%h)' --no-merges)"
+            RANGE="the full history"
           else
-            COMMITS=$(git log $PREVIOUS_TAG..${{ steps.version.outputs.tag }} --pretty=format:"- %s (%h)" --no-merges)
+            COMMITS="$(git log "${PREVIOUS_TAG}..HEAD" --pretty=format:'- %s (%h)' --no-merges)"
+            RANGE="${PREVIOUS_TAG}"
           fi
-
+          {
+            echo "changelog<<EOF"
+            echo "${COMMITS}"
+            echo "EOF"
+          } >> "${GITHUB_OUTPUT}"
           cat > CHANGELOG.txt << EOF
           Version ${{ steps.version.outputs.version }}
           Released: $(date +%Y-%m-%d)
 
-          Changes since $PREVIOUS_TAG:
-          $COMMITS
+          Changes since ${RANGE}:
+          ${COMMITS}
           EOF
 
-          echo "changelog<<EOF" >> $GITHUB_OUTPUT
-          echo "$COMMITS" >> $GITHUB_OUTPUT
-          echo "EOF" >> $GITHUB_OUTPUT
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: store-packages
+          path: |
+            dist/chrome-extension.zip
+            dist/firefox-extension.xpi
+            dist/firefox-sources.zip
+            dist/chrome-extension-v${{ steps.version.outputs.version }}.zip
+            dist/firefox-extension-v${{ steps.version.outputs.version }}.xpi
+            dist/firefox-sources-v${{ steps.version.outputs.version }}.zip
+            CHANGELOG.txt
+          if-no-files-found: error
+
+  github-release:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: store-packages
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ steps.version.outputs.tag }}
-          name: Release ${{ steps.version.outputs.version }}
+          tag_name: ${{ needs.build.outputs.tag }}
+          name: Release ${{ needs.build.outputs.version }}
           body: |
-            ## 🚀 Release ${{ steps.version.outputs.version }}
+            ## Release ${{ needs.build.outputs.version }}
 
-            ### 📦 Downloads
-            - [Chrome Extension](https://github.com/${{ github.repository }}/releases/download/${{ steps.version.outputs.tag }}/chrome-extension-v${{ steps.version.outputs.version }}.zip)
-            - [Firefox Extension](https://github.com/${{ github.repository }}/releases/download/${{ steps.version.outputs.tag }}/firefox-extension-v${{ steps.version.outputs.version }}.xpi)
+            ### Downloads
+            - [Chrome Extension](https://github.com/${{ github.repository }}/releases/download/${{ needs.build.outputs.tag }}/chrome-extension-v${{ needs.build.outputs.version }}.zip)
+            - [Firefox Extension](https://github.com/${{ github.repository }}/releases/download/${{ needs.build.outputs.tag }}/firefox-extension-v${{ needs.build.outputs.version }}.xpi)
+            - [Firefox Sources](https://github.com/${{ github.repository }}/releases/download/${{ needs.build.outputs.tag }}/firefox-sources-v${{ needs.build.outputs.version }}.zip)
 
-            ### 📝 Changes
-            ${{ steps.changelog.outputs.changelog }}
+            ### Changes
+            ${{ needs.build.outputs.changelog }}
           files: |
-            dist/chrome-extension-v${{ steps.version.outputs.version }}.zip
-            dist/firefox-extension-v${{ steps.version.outputs.version }}.xpi
+            chrome-extension-v${{ needs.build.outputs.version }}.zip
+            firefox-extension-v${{ needs.build.outputs.version }}.xpi
+            firefox-sources-v${{ needs.build.outputs.version }}.zip
             CHANGELOG.txt
           draft: false
           prerelease: false
 
-      - name: Deploy to Chrome Web Store
-        uses: trmcnvn/chrome-addon@v2
+  chrome:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions: {}
+    concurrency:
+      group: chrome-web-store
+      cancel-in-progress: false
+    steps:
+      - name: Download artifacts
+        uses: actions/download-artifact@v4
         with:
-          extension: ${{ secrets.CHROME_EXTENSION_ID }}
-          zip: dist/chrome-extension.zip
+          name: store-packages
+
+      - name: Require Chrome publisher ID
+        env:
+          CHROME_PUBLISHER_ID: ${{ secrets.CHROME_PUBLISHER_ID }}
+        run: |
+          if [ -z "${CHROME_PUBLISHER_ID}" ]; then
+            echo "::error::Add repository secret CHROME_PUBLISHER_ID from Chrome Web Store Developer Dashboard → Account."
+            exit 1
+          fi
+
+      - name: Resolve dry-run
+        id: flags
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ "${{ inputs.dry_run }}" = "true" ]; then
+            echo "dry_run=true" >> "${GITHUB_OUTPUT}"
+          else
+            echo "dry_run=false" >> "${GITHUB_OUTPUT}"
+          fi
+
+      - name: Publish to Chrome Web Store
+        uses: hamzahamidi/publish-to-chrome-web-store@v1
+        with:
           client-id: ${{ secrets.CHROME_CLIENT_ID }}
           client-secret: ${{ secrets.CHROME_CLIENT_SECRET }}
           refresh-token: ${{ secrets.CHROME_REFRESH_TOKEN }}
+          publisher-id: ${{ secrets.CHROME_PUBLISHER_ID }}
+          item-id: ${{ secrets.CHROME_EXTENSION_ID }}
+          zip: chrome-extension.zip
+          dry-run: ${{ steps.flags.outputs.dry_run == 'true' }}
 
-      - name: Deploy to Firefox Add-ons
-        uses: trmcnvn/firefox-addon@v1
+  firefox:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions: {}
+    concurrency:
+      group: firefox-add-ons
+      cancel-in-progress: false
+    steps:
+      - name: Download artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: store-packages
+
+      - name: Resolve dry-run
+        id: flags
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ "${{ inputs.dry_run }}" = "true" ]; then
+            echo "dry_run=true" >> "${GITHUB_OUTPUT}"
+          else
+            echo "dry_run=false" >> "${GITHUB_OUTPUT}"
+          fi
+
+      - name: Publish to Firefox Add-ons
+        uses: hamzahamidi/publish-to-firefox-add-ons@v1
         with:
           api-key: ${{ secrets.FIREFOX_API_KEY }}
           api-secret: ${{ secrets.FIREFOX_API_SECRET }}
-          uuid: ${{ secrets.FIREFOX_EXTENSION_UUID }}
-          xpi: dist/firefox-extension.xpi
-          manifest: dist/firefox/manifest.json
+          addon-id: ${{ secrets.FIREFOX_EXTENSION_UUID }}
+          zip: firefox-extension.xpi
+          source: firefox-sources.zip
+          channel: listed
+          release-notes: ${{ needs.build.outputs.changelog }}
+          approval-notes: |
+            PanierClair is a TypeScript webpack extension.
+
+            Build:
+            1. Node.js 20 or newer
+            2. npm ci
+            3. npm run build:firefox
+
+            The production build is written to dist/firefox/.
+            background.js, content.js and popup.js are minified by webpack.
+            Readable sources are in src/. Public assets and manifests are in public/.
+          dry-run: ${{ steps.flags.outputs.dry_run == 'true' }}
